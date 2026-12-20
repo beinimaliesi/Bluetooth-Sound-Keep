@@ -223,3 +223,33 @@ pub fn apply_window_icon() -> bool {
     }
     true
 }
+
+pub fn platform_label() -> &'static str {
+    #[cfg(windows)]
+    {
+        "Windows · WASAPI"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macOS · CoreAudio"
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        "Desktop · Audio"
+    }
+}
+
+pub fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}

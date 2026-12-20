@@ -7,17 +7,20 @@ use crate::platform;
 use crate::platform::autostart;
 use crate::platform::tray::{TrayAction, TrayController};
 use crate::ui::theme::Theme;
+use crate::updater::{self, UpdateCheckOutcome, UpdateInfo};
 use gpui::prelude::*;
 use gpui::{
     canvas, div, point, px, Context, FontWeight, IntoElement, PathBuilder, Rgba, SharedString,
     Window, WindowControlArea,
 };
 use std::f32::consts::TAU;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const GAIN_PRESETS: [f32; 6] = [-70.0, -62.0, -54.0, -46.0, -38.0, -30.0];
 const NOTICE_TTL: Duration = Duration::from_secs(4);
 const SCOPE_POINTS: usize = 72;
+const GITHUB_REPO_URL: &str = "https://github.com/beinimaliesi/Bluetooth-Sound-Keep";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RightTab {
@@ -37,6 +40,13 @@ pub struct AppView {
     status_notice: Option<(String, Instant)>,
     last_uptime_secs: Option<u64>,
     active_tab: RightTab,
+    show_about: bool,
+    // GitHub Release update checker (background thread -> UI channel)
+    update_tx: mpsc::Sender<(bool, UpdateCheckOutcome)>,
+    update_rx: mpsc::Receiver<(bool, UpdateCheckOutcome)>,
+    checking_update: bool,
+    available_update: Option<UpdateInfo>,
+    show_update_modal: bool,
     // Oscilloscope animation state (UI thread only, paused when hidden to tray)
     tick_counter: u64,
     wave_phase: f32,
@@ -96,6 +106,16 @@ impl AppView {
         })
         .detach();
 
+        let (update_tx, update_rx) = mpsc::channel();
+        {
+            let tx = update_tx.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                let outcome = updater::check_latest_release();
+                let _ = tx.send((false, outcome));
+            });
+        }
+
         let mut view = Self {
             config,
             engine,
@@ -108,6 +128,12 @@ impl AppView {
             status_notice: None,
             last_uptime_secs: None,
             active_tab: RightTab::Devices,
+            show_about: false,
+            update_tx,
+            update_rx,
+            checking_update: true,
+            available_update: None,
+            show_update_modal: false,
             tick_counter: 0,
             wave_phase: 0.0,
             scope_rng: 0x9E37_79B9,
@@ -173,6 +199,35 @@ impl AppView {
                 if created_at.elapsed() >= NOTICE_TTL {
                     self.status_notice = None;
                     should_notify = true;
+                }
+            }
+
+            while let Ok((is_manual, outcome)) = self.update_rx.try_recv() {
+                self.checking_update = false;
+                should_notify = true;
+                match outcome {
+                    UpdateCheckOutcome::UpdateAvailable(info) => {
+                        let ignored = self.config.ignored_update_version.as_deref()
+                            == Some(info.latest_version.as_str());
+                        self.available_update = Some(info);
+                        if is_manual || !ignored {
+                            self.show_about = false;
+                            self.show_update_modal = true;
+                        }
+                    }
+                    UpdateCheckOutcome::UpToDate => {
+                        self.available_update = None;
+                        if is_manual {
+                            let msg = self.strings().update_up_to_date(updater::CURRENT_VERSION);
+                            self.set_notice(msg);
+                        }
+                    }
+                    UpdateCheckOutcome::Failed(_) => {
+                        if is_manual {
+                            let msg = self.strings().update_check_failed();
+                            self.set_notice(msg);
+                        }
+                    }
                 }
             }
 
@@ -284,6 +339,35 @@ impl AppView {
             );
         }
         self.persist_config();
+        cx.notify();
+    }
+
+    fn trigger_update_check(&mut self, is_manual: bool, cx: &mut Context<Self>) {
+        if self.checking_update {
+            return;
+        }
+        self.checking_update = true;
+        if is_manual {
+            let msg = self.strings().update_checking();
+            self.set_notice(msg);
+        }
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let outcome = updater::check_latest_release();
+            let _ = tx.send((is_manual, outcome));
+        });
+        cx.notify();
+    }
+
+    fn skip_available_update(&mut self, cx: &mut Context<Self>) {
+        if let Some(info) = &self.available_update {
+            let ver = info.latest_version.clone();
+            self.config.ignored_update_version = Some(ver.clone());
+            self.persist_config();
+            let msg = self.strings().update_skipped_notice(&ver);
+            self.set_notice(msg);
+        }
+        self.show_update_modal = false;
         cx.notify();
     }
 
@@ -578,32 +662,64 @@ impl AppView {
         let lang_label = self.config.language.switch_label();
         let is_macos = cfg!(target_os = "macos");
 
-        let mut right_controls = div().flex().items_center().gap(px(6.0)).child(
-            div()
-                .id("btn-lang-toggle")
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(9.0))
-                .h(px(24.0))
-                .rounded_full()
-                .bg(Theme::bg_tonal())
-                .border_1()
-                .border_color(Theme::border())
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(Theme::text_secondary())
-                .hover(|s| {
-                    s.bg(Theme::blue_soft())
-                        .border_color(Theme::blue_border())
-                        .text_color(Theme::blue_text())
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_language(cx);
-                }))
-                .child(lang_label),
-        );
+        let mut right_controls = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id("btn-about-open")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded_full()
+                    .bg(Theme::bg_tonal())
+                    .border_1()
+                    .border_color(Theme::border())
+                    .font_family(Theme::mono_font())
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(Theme::text_secondary())
+                    .hover(|s| {
+                        s.bg(Theme::blue_soft())
+                            .border_color(Theme::blue_border())
+                            .text_color(Theme::blue_text())
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_about = true;
+                        cx.notify();
+                    }))
+                    .child("i"),
+            )
+            .child(
+                div()
+                    .id("btn-lang-toggle")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(9.0))
+                    .h(px(24.0))
+                    .rounded_full()
+                    .bg(Theme::bg_tonal())
+                    .border_1()
+                    .border_color(Theme::border())
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(Theme::text_secondary())
+                    .hover(|s| {
+                        s.bg(Theme::blue_soft())
+                            .border_color(Theme::blue_border())
+                            .text_color(Theme::blue_text())
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_language(cx);
+                    }))
+                    .child(lang_label),
+            );
 
         if !is_macos {
             right_controls = right_controls
@@ -2219,7 +2335,7 @@ impl AppView {
             )
     }
 
-    fn render_footer(&self) -> impl IntoElement {
+    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.strings();
         let footer_msg = self
             .status_notice
@@ -2252,10 +2368,544 @@ impl AppView {
             )
             .child(
                 div()
-                    .font_family(Theme::mono_font())
-                    .text_size(px(10.5))
-                    .text_color(Theme::text_muted())
-                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when_some(self.available_update.clone(), |row, info| {
+                        let label = format!("↑ v{}", info.latest_version);
+                        row.child(
+                            div()
+                                .id("btn-footer-update")
+                                .px(px(7.0))
+                                .py(px(1.0))
+                                .rounded_full()
+                                .bg(Theme::blue_soft())
+                                .border_1()
+                                .border_color(Theme::blue_border())
+                                .font_family(Theme::mono_font())
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Theme::blue_text())
+                                .hover(|st| st.bg(Theme::blue()).text_color(Theme::on_solid()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_about = false;
+                                    this.show_update_modal = true;
+                                    cx.notify();
+                                }))
+                                .child(label),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("btn-footer-version")
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded_full()
+                            .font_family(Theme::mono_font())
+                            .text_size(px(10.5))
+                            .text_color(Theme::text_muted())
+                            .hover(|st| st.bg(Theme::blue_soft()).text_color(Theme::blue_text()))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_about = true;
+                                cx.notify();
+                            }))
+                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    ),
+            )
+    }
+
+    fn render_about_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.strings();
+        let backdrop = Rgba {
+            r: 0.125,
+            g: 0.129,
+            b: 0.141,
+            a: 0.36,
+        };
+
+        div()
+            .id("about-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(backdrop)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_about = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("about-card")
+                    .w(px(320.0))
+                    .p(px(18.0))
+                    .rounded(px(18.0))
+                    .bg(Theme::bg_card())
+                    .border_1()
+                    .border_color(Theme::border())
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(
+                        // Top icon + title + version + close X
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        // App brand sound-bar icon badge
+                                        div()
+                                            .w(px(40.0))
+                                            .h(px(40.0))
+                                            .rounded(px(12.0))
+                                            .bg(Theme::blue_soft())
+                                            .border_1()
+                                            .border_color(Theme::blue_border())
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(3.0))
+                                            .child(
+                                                div()
+                                                    .w(px(4.0))
+                                                    .h(px(10.0))
+                                                    .rounded_full()
+                                                    .bg(Theme::blue()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(4.0))
+                                                    .h(px(20.0))
+                                                    .rounded_full()
+                                                    .bg(Theme::green_bright()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(4.0))
+                                                    .h(px(14.0))
+                                                    .rounded_full()
+                                                    .bg(Theme::yellow()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(4.0))
+                                                    .h(px(8.0))
+                                                    .rounded_full()
+                                                    .bg(Theme::red()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(Theme::text_primary())
+                                                    .child("Bluetooth-Sound-Keep"),
+                                            )
+                                            .child(
+                                                div().flex().child(
+                                                    div()
+                                                        .px(px(7.0))
+                                                        .py(px(1.0))
+                                                        .rounded_full()
+                                                        .bg(Theme::blue_soft())
+                                                        .font_family(Theme::mono_font())
+                                                        .text_size(px(10.5))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(Theme::blue_text())
+                                                        .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                                                ),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-about-x")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded_full()
+                                    .text_size(px(14.0))
+                                    .text_color(Theme::text_secondary())
+                                    .hover(|st| {
+                                        st.bg(Theme::bg_hover()).text_color(Theme::text_primary())
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_about = false;
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            ),
+                    )
+                    .child(
+                        // Platform + GitHub info block
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .p(px(11.0))
+                            .rounded(px(12.0))
+                            .bg(Theme::bg_canvas())
+                            .border_1()
+                            .border_color(Theme::border())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(Theme::text_secondary())
+                                            .child(s.about_platform_label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(Theme::mono_font())
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(Theme::text_primary())
+                                            .child(platform::platform_label()),
+                                    ),
+                            )
+                            .child(div().h(px(1.0)).w_full().bg(Theme::border()))
+                            .child(
+                                div()
+                                    .id("btn-about-github")
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(8.0))
+                                    .bg(Theme::blue_soft())
+                                    .hover(|st| st.bg(Theme::blue()).text_color(Theme::on_solid()))
+                                    .text_color(Theme::blue_text())
+                                    .cursor_pointer()
+                                    .on_click(|_, _, _| {
+                                        platform::open_url(GITHUB_REPO_URL);
+                                    })
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child("GitHub · Bluetooth-Sound-Keep"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(Theme::mono_font())
+                                            .text_size(px(11.5))
+                                            .child("↗"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .id("btn-about-check-update")
+                                    .px(px(12.0))
+                                    .py(px(5.5))
+                                    .rounded_full()
+                                    .bg(Theme::bg_tonal())
+                                    .border_1()
+                                    .border_color(Theme::border())
+                                    .hover(|st| {
+                                        st.bg(Theme::blue_soft())
+                                            .border_color(Theme::blue_border())
+                                            .text_color(Theme::blue_text())
+                                    })
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(Theme::text_primary())
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.trigger_update_check(true, cx);
+                                    }))
+                                    .child(if self.checking_update {
+                                        s.update_checking()
+                                    } else {
+                                        s.update_check_btn()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-about-close")
+                                    .px(px(16.0))
+                                    .py(px(5.5))
+                                    .rounded_full()
+                                    .bg(Theme::blue())
+                                    .hover(|st| st.bg(Theme::blue_hover()))
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Theme::on_solid())
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_about = false;
+                                        cx.notify();
+                                    }))
+                                    .child(s.about_close()),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_update_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.strings();
+        let Some(info) = self.available_update.clone() else {
+            return div().id("update-modal-empty");
+        };
+        let release_url = info.release_url.clone();
+        let latest_badge = format!("v{}", info.latest_version);
+        let backdrop = Rgba {
+            r: 0.125,
+            g: 0.129,
+            b: 0.141,
+            a: 0.36,
+        };
+
+        div()
+            .id("update-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(backdrop)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_update_modal = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("update-card")
+                    .w(px(360.0))
+                    .p(px(18.0))
+                    .rounded(px(18.0))
+                    .bg(Theme::bg_card())
+                    .border_1()
+                    .border_color(Theme::border())
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .w(px(28.0))
+                                            .h(px(28.0))
+                                            .rounded(px(9.0))
+                                            .bg(Theme::blue_soft())
+                                            .border_1()
+                                            .border_color(Theme::blue_border())
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(Theme::blue_text())
+                                            .child("↑"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(14.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Theme::text_primary())
+                                            .child(s.update_modal_title()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-update-x")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded_full()
+                                    .text_size(px(14.0))
+                                    .text_color(Theme::text_secondary())
+                                    .hover(|st| {
+                                        st.bg(Theme::bg_hover()).text_color(Theme::text_primary())
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_update_modal = false;
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(14.0))
+                            .py(px(11.0))
+                            .rounded(px(12.0))
+                            .bg(Theme::bg_canvas())
+                            .border_1()
+                            .border_color(Theme::border())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(Theme::text_muted())
+                                            .child(s.update_current_label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(Theme::mono_font())
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(Theme::text_secondary())
+                                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(14.0))
+                                    .text_color(Theme::text_muted())
+                                    .child("→"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_end()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(Theme::blue_text())
+                                            .child(s.update_latest_label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.0))
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .bg(Theme::blue_soft())
+                                            .border_1()
+                                            .border_color(Theme::blue_border())
+                                            .font_family(Theme::mono_font())
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Theme::blue_text())
+                                            .child(latest_badge),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(Theme::text_secondary())
+                            .child(s.update_modal_desc()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .pt(px(2.0))
+                            .child(
+                                div()
+                                    .id("btn-update-skip")
+                                    .px(px(10.0))
+                                    .py(px(5.5))
+                                    .rounded_full()
+                                    .text_size(px(11.5))
+                                    .text_color(Theme::text_muted())
+                                    .hover(|st| {
+                                        st.bg(Theme::bg_hover()).text_color(Theme::text_primary())
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.skip_available_update(cx);
+                                    }))
+                                    .child(s.update_skip_btn()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .id("btn-update-later")
+                                            .px(px(12.0))
+                                            .py(px(5.5))
+                                            .rounded_full()
+                                            .bg(Theme::bg_tonal())
+                                            .hover(|st| st.bg(Theme::bg_hover()))
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(Theme::text_primary())
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.show_update_modal = false;
+                                                cx.notify();
+                                            }))
+                                            .child(s.update_later_btn()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-update-download")
+                                            .px(px(14.0))
+                                            .py(px(5.5))
+                                            .rounded_full()
+                                            .bg(Theme::blue())
+                                            .hover(|st| st.bg(Theme::blue_hover()))
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Theme::on_solid())
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                platform::open_url(&release_url);
+                                                this.show_update_modal = false;
+                                                cx.notify();
+                                            }))
+                                            .child(s.update_download_btn()),
+                                    ),
+                            ),
+                    ),
             )
     }
 }
@@ -2263,6 +2913,7 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -2282,6 +2933,12 @@ impl Render for AppView {
                     .child(self.render_left_console(cx))
                     .child(self.render_right_deck(cx)),
             )
-            .child(self.render_footer())
+            .child(self.render_footer(cx))
+            .when(self.show_about, |root| {
+                root.child(self.render_about_modal(cx))
+            })
+            .when(self.show_update_modal, |root| {
+                root.child(self.render_update_modal(cx))
+            })
     }
 }

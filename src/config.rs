@@ -101,6 +101,8 @@ pub struct AppConfig {
     pub close_to_tray: bool,
     #[serde(default)]
     pub language: Language,
+    #[serde(default)]
+    pub ignored_update_version: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -122,6 +124,7 @@ impl Default for AppConfig {
             start_minimized: false,
             close_to_tray: default_close_to_tray(),
             language: Language::ZhCn,
+            ignored_update_version: None,
         }
     }
 }

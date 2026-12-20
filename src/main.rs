@@ -5,6 +5,7 @@ mod config;
 mod i18n;
 mod platform;
 mod ui;
+mod updater;
 
 use crate::config::AppConfig;
 use crate::ui::AppView;

@@ -381,6 +381,78 @@ impl Strings {
         if self.is_en() { "Quit" } else { "退出" }
     }
 
+    pub fn about_platform_label(&self) -> &'static str {
+        if self.is_en() { "Platform" } else { "运行平台" }
+    }
+
+    pub fn about_close(&self) -> &'static str {
+        if self.is_en() { "Close" } else { "关闭" }
+    }
+
+    pub fn update_check_btn(&self) -> &'static str {
+        if self.is_en() { "Check for Updates" } else { "检查更新" }
+    }
+
+    pub fn update_checking(&self) -> &'static str {
+        if self.is_en() { "Checking..." } else { "正在检查..." }
+    }
+
+    pub fn update_up_to_date(&self, ver: &str) -> String {
+        if self.is_en() {
+            format!("Already up to date (v{ver})")
+        } else {
+            format!("当前已是最新版本 (v{ver})")
+        }
+    }
+
+    pub fn update_check_failed(&self) -> &'static str {
+        if self.is_en() {
+            "Update check failed — please check network"
+        } else {
+            "检查更新失败，请检查网络连接"
+        }
+    }
+
+    pub fn update_modal_title(&self) -> &'static str {
+        if self.is_en() { "Update Available" } else { "发现新版本" }
+    }
+
+    pub fn update_modal_desc(&self) -> &'static str {
+        if self.is_en() {
+            "A new version is ready on GitHub Releases. Open your browser to download the latest installer or portable package."
+        } else {
+            "GitHub Releases 已发布新版本，点击下方按钮可在浏览器中前往下载最新版安装包或便携版。"
+        }
+    }
+
+    pub fn update_current_label(&self) -> &'static str {
+        if self.is_en() { "Current" } else { "当前版本" }
+    }
+
+    pub fn update_latest_label(&self) -> &'static str {
+        if self.is_en() { "Latest" } else { "最新版本" }
+    }
+
+    pub fn update_download_btn(&self) -> &'static str {
+        if self.is_en() { "Download on GitHub ↗" } else { "前往 GitHub 下载 ↗" }
+    }
+
+    pub fn update_skip_btn(&self) -> &'static str {
+        if self.is_en() { "Skip Version" } else { "忽略此版本" }
+    }
+
+    pub fn update_later_btn(&self) -> &'static str {
+        if self.is_en() { "Later" } else { "稍后提醒" }
+    }
+
+    pub fn update_skipped_notice(&self, ver: &str) -> String {
+        if self.is_en() {
+            format!("Skipped update v{ver}")
+        } else {
+            format!("已忽略版本 v{ver}")
+        }
+    }
+
     pub fn tray_tooltip(&self, status: EngineStatus, device_name: Option<&str>) -> String {
         let dev = device_name.unwrap_or(if self.is_en() {
             "Default Output"
