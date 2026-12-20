@@ -143,6 +143,7 @@ fn build_tray_icon(status: EngineStatus) -> Result<Icon, String> {
     // Crisp status badge dot in bottom-right corner
     let (dr, dg, db) = match status {
         EngineStatus::Running => (16u8, 215u8, 148u8),          // Emerald
+        EngineStatus::SmartIdleBackoff => (26u8, 115u8, 232u8), // Google Blue
         EngineStatus::WaitingForDevice => (245u8, 158u8, 11u8), // Amber
         EngineStatus::Paused => (148u8, 163u8, 184u8),          // Slate
         EngineStatus::Error => (239u8, 68u8, 68u8),             // Red

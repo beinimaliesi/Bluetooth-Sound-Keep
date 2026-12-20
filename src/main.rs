@@ -21,7 +21,7 @@ fn main() {
         config.start_minimized || std::env::args().any(|arg| arg == "--minimized");
 
     gpui_platform::application().run(move |cx| {
-        let bounds = Bounds::centered(None, size(px(640.0), px(390.0)), cx);
+        let bounds = Bounds::centered(None, size(px(700.0), px(500.0)), cx);
         #[cfg(target_os = "macos")]
         let traffic_light_position = Some(gpui::point(px(14.0), px(14.0)));
         #[cfg(not(target_os = "macos"))]

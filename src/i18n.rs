@@ -1,5 +1,5 @@
 use crate::audio::{EngineEvent, EngineStatus};
-use crate::config::SignalMode;
+use crate::config::{SignalWaveform, TriggerPolicy};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -41,6 +41,7 @@ impl Strings {
     pub fn status_tag(&self, status: EngineStatus) -> &'static str {
         match status {
             EngineStatus::Running => "ACTIVE",
+            EngineStatus::SmartIdleBackoff => "SMART IDLE",
             EngineStatus::WaitingForDevice => "WAITING",
             EngineStatus::Paused => "PAUSED",
             EngineStatus::Error => "ERROR",
@@ -50,10 +51,12 @@ impl Strings {
     pub fn status_label(&self, status: EngineStatus) -> &'static str {
         match (self.lang, status) {
             (Language::ZhCn, EngineStatus::Running) => "保活运行中",
+            (Language::ZhCn, EngineStatus::SmartIdleBackoff) => "检测到系统有声",
             (Language::ZhCn, EngineStatus::WaitingForDevice) => "等待音响连接",
             (Language::ZhCn, EngineStatus::Paused) => "已暂停保活",
             (Language::ZhCn, EngineStatus::Error) => "音频通道异常",
             (Language::En, EngineStatus::Running) => "Keep-Alive Active",
+            (Language::En, EngineStatus::SmartIdleBackoff) => "Audio Detected",
             (Language::En, EngineStatus::WaitingForDevice) => "Waiting for Device",
             (Language::En, EngineStatus::Paused) => "Paused",
             (Language::En, EngineStatus::Error) => "Audio Error",
@@ -62,19 +65,26 @@ impl Strings {
 
     pub fn uptime_subtitle(&self, status: EngineStatus) -> String {
         let label = self.status_label(status);
-        if self.is_en() {
-            format!("{label} · Uptime")
-        } else {
-            format!("{label} · 连续保活")
+        match (self.lang, status) {
+            (Language::ZhCn, EngineStatus::SmartIdleBackoff) => format!("{label} · 自动退避"),
+            (Language::En, EngineStatus::SmartIdleBackoff) => format!("{label} · Backoff"),
+            (Language::En, _) => format!("{label} · Uptime"),
+            (Language::ZhCn, _) => format!("{label} · 连续保活"),
         }
     }
 
     pub fn power_button(&self, status: EngineStatus) -> &'static str {
         match (self.lang, status) {
-            (Language::ZhCn, EngineStatus::Running | EngineStatus::WaitingForDevice) => "暂停",
+            (
+                Language::ZhCn,
+                EngineStatus::Running | EngineStatus::SmartIdleBackoff | EngineStatus::WaitingForDevice,
+            ) => "暂停",
             (Language::ZhCn, EngineStatus::Paused) => "启动",
             (Language::ZhCn, EngineStatus::Error) => "重试",
-            (Language::En, EngineStatus::Running | EngineStatus::WaitingForDevice) => "Pause",
+            (
+                Language::En,
+                EngineStatus::Running | EngineStatus::SmartIdleBackoff | EngineStatus::WaitingForDevice,
+            ) => "Pause",
             (Language::En, EngineStatus::Paused) => "Start",
             (Language::En, EngineStatus::Error) => "Retry",
         }
@@ -126,6 +136,29 @@ impl Strings {
         }
     }
 
+    pub fn start_minimized_title(&self) -> &'static str {
+        if self.is_en() { "Start Minimized" } else { "启动时最小化" }
+    }
+
+    pub fn start_minimized_desc(&self) -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            if self.is_en() { "Hide directly to menu bar on launch" } else { "打开应用直接隐藏到菜单栏" }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.is_en() { "Hide directly to tray on launch" } else { "打开应用直接隐藏到托盘" }
+        }
+    }
+
+    pub fn tab_devices(&self) -> &'static str {
+        if self.is_en() { "Output Devices" } else { "输出设备" }
+    }
+
+    pub fn tab_strategy(&self) -> &'static str {
+        if self.is_en() { "Strategy & Params" } else { "策略与参数" }
+    }
+
     pub fn device_section_title(&self) -> &'static str {
         if self.is_en() { "Output Device Lock" } else { "输出设备锁定" }
     }
@@ -174,40 +207,160 @@ impl Strings {
         if self.is_en() { "Audio" } else { "音频" }
     }
 
-    pub fn signal_section_title(&self) -> &'static str {
-        if self.is_en() { "Keep-Alive Signal" } else { "保活信号策略" }
+    pub fn current_strategy_label(&self) -> &'static str {
+        if self.is_en() { "Active Keep-Alive Strategy" } else { "当前保活策略" }
     }
 
-    pub fn mode_label(&self, mode: SignalMode) -> &'static str {
-        match (self.lang, mode) {
-            (Language::ZhCn, SignalMode::SubBassSine) => "16Hz 低频",
-            (Language::ZhCn, SignalMode::EnhancedNoise) => "微弱底噪",
-            (Language::ZhCn, SignalMode::IntermittentPulse) => "间歇脉冲",
-            (Language::En, SignalMode::SubBassSine) => "16Hz Sub-Bass",
-            (Language::En, SignalMode::EnhancedNoise) => "Faint Dither",
-            (Language::En, SignalMode::IntermittentPulse) => "60s Pulse",
+    pub fn adjust_params_cta(&self) -> &'static str {
+        if self.is_en() { "Tune →" } else { "调整参数 →" }
+    }
+
+    pub fn trigger_section_title(&self) -> &'static str {
+        if self.is_en() { "1. Trigger Policy" } else { "1. 触发策略" }
+    }
+
+    pub fn waveform_section_title(&self) -> &'static str {
+        if self.is_en() { "2. Signal Waveform" } else { "2. 信号波形" }
+    }
+
+    pub fn gain_section_title(&self) -> &'static str {
+        if self.is_en() { "3. Output Gain" } else { "3. 输出增益" }
+    }
+
+    pub fn trigger_label(&self, policy: TriggerPolicy) -> &'static str {
+        match (self.lang, policy) {
+            (Language::ZhCn, TriggerPolicy::Continuous) => "持续",
+            (Language::ZhCn, TriggerPolicy::Intermittent) => "定时脉冲",
+            (Language::ZhCn, TriggerPolicy::SmartIdle) => "智能静音",
+            (Language::ZhCn, TriggerPolicy::StreamOnly) => "纯通道",
+            (Language::En, TriggerPolicy::Continuous) => "Continuous",
+            (Language::En, TriggerPolicy::Intermittent) => "Pulse",
+            (Language::En, TriggerPolicy::SmartIdle) => "Smart Idle",
+            (Language::En, TriggerPolicy::StreamOnly) => "Stream Only",
         }
     }
 
-    pub fn mode_desc(&self, mode: SignalMode) -> &'static str {
-        match (self.lang, mode) {
-            (Language::ZhCn, SignalMode::SubBassSine) => {
-                "16Hz 超低频正弦波，低于人耳与音响发声下限"
+    pub fn trigger_badge(&self, policy: TriggerPolicy) -> &'static str {
+        match (self.lang, policy) {
+            (Language::ZhCn, TriggerPolicy::Continuous) => "全时输出",
+            (Language::ZhCn, TriggerPolicy::Intermittent) => "低功耗",
+            (Language::ZhCn, TriggerPolicy::SmartIdle) => "有声自动退避",
+            (Language::ZhCn, TriggerPolicy::StreamOnly) => "零能量静音流",
+            (Language::En, TriggerPolicy::Continuous) => "Always On",
+            (Language::En, TriggerPolicy::Intermittent) => "Low Power",
+            (Language::En, TriggerPolicy::SmartIdle) => "Auto Backoff",
+            (Language::En, TriggerPolicy::StreamOnly) => "Zero PCM",
+        }
+    }
+
+    pub fn trigger_desc(&self, policy: TriggerPolicy) -> &'static str {
+        match (self.lang, policy) {
+            (Language::ZhCn, TriggerPolicy::Continuous) => {
+                "音频流持续输出保活信号，适合防断要求极高的音箱"
             }
-            (Language::ZhCn, SignalMode::EnhancedNoise) => {
-                "18Hz 低频 + 极微弱白噪，适配严格静音检测芯片"
+            (Language::ZhCn, TriggerPolicy::Intermittent) => {
+                "按固定周期发送短暂心跳脉冲，其余时间输出静音"
             }
-            (Language::ZhCn, SignalMode::IntermittentPulse) => {
-                "每 60 秒发送 1 秒微弱心跳，其余时间静音待机"
+            (Language::ZhCn, TriggerPolicy::SmartIdle) => {
+                "监测目标设备电平，仅在连续静音超时后才发送保活信号"
             }
-            (Language::En, SignalMode::SubBassSine) => {
-                "Inaudible 16Hz sub-bass sine below hearing & speaker roll-off"
+            (Language::ZhCn, TriggerPolicy::StreamOnly) => {
+                "仅维持 WASAPI/A2DP 音频通道打开，发送全 0 样本"
             }
-            (Language::En, SignalMode::EnhancedNoise) => {
-                "18Hz sine + ultra-low dither noise for strict speaker DSPs"
+            (Language::En, TriggerPolicy::Continuous) => {
+                "Continuously emit keep-alive signal for strict sleep timers"
             }
-            (Language::En, SignalMode::IntermittentPulse) => {
-                "1-second gentle heartbeat every 60 seconds, silent in between"
+            (Language::En, TriggerPolicy::Intermittent) => {
+                "Send short periodic heartbeats and stay silent in between"
+            }
+            (Language::En, TriggerPolicy::SmartIdle) => {
+                "Back off while system audio plays; resume after silence threshold"
+            }
+            (Language::En, TriggerPolicy::StreamOnly) => {
+                "Keep the audio stream open with zero-energy silent PCM frames"
+            }
+        }
+    }
+
+    pub fn waveform_label(&self, wf: SignalWaveform) -> &'static str {
+        match (self.lang, wf) {
+            (Language::ZhCn, SignalWaveform::SubBassSine) => "次低频",
+            (Language::ZhCn, SignalWaveform::PinkNoise) => "粉红噪声",
+            (Language::ZhCn, SignalWaveform::DitheredSine) => "正弦+抖动",
+            (Language::ZhCn, SignalWaveform::Ultrasonic) => "超声波",
+            (Language::En, SignalWaveform::SubBassSine) => "Sub-Bass",
+            (Language::En, SignalWaveform::PinkNoise) => "Pink Noise",
+            (Language::En, SignalWaveform::DitheredSine) => "Dither Sine",
+            (Language::En, SignalWaveform::Ultrasonic) => "Ultrasonic",
+        }
+    }
+
+    pub fn waveform_tip(&self, wf: SignalWaveform) -> &'static str {
+        match (self.lang, wf) {
+            (Language::ZhCn, SignalWaveform::SubBassSine) => "低于人耳与扬声器发声下限",
+            (Language::ZhCn, SignalWaveform::PinkNoise) => {
+                "宽带 1/f 粉红噪声，穿透音箱高通/低通滤波，兼容性最佳"
+            }
+            (Language::ZhCn, SignalWaveform::DitheredSine) => "低频叠加白噪，适配严格 DSP",
+            (Language::ZhCn, SignalWaveform::Ultrasonic) => "需采样率 ≥ 48kHz，避免低频共振",
+            (Language::En, SignalWaveform::SubBassSine) => "Below hearing & speaker roll-off",
+            (Language::En, SignalWaveform::PinkNoise) => {
+                "Broadband 1/f noise bypasses high/low-pass speaker DSP filters"
+            }
+            (Language::En, SignalWaveform::DitheredSine) => "Low sine + dither for strict DSPs",
+            (Language::En, SignalWaveform::Ultrasonic) => "Best at ≥48kHz, avoids bass hum",
+        }
+    }
+
+    pub fn stream_only_hint(&self) -> &'static str {
+        if self.is_en() { "Silent stream (no waveform)" } else { "纯静音流无需波形" }
+    }
+
+    pub fn param_idle_threshold(&self) -> &'static str {
+        if self.is_en() { "Idle" } else { "静音阈值" }
+    }
+
+    pub fn param_period(&self) -> &'static str {
+        if self.is_en() { "Period" } else { "周期" }
+    }
+
+    pub fn param_duration(&self) -> &'static str {
+        if self.is_en() { "Pulse" } else { "脉宽" }
+    }
+
+    pub fn param_fade(&self) -> &'static str {
+        if self.is_en() { "Fade" } else { "淡入淡出" }
+    }
+
+    pub fn param_freq(&self) -> &'static str {
+        if self.is_en() { "Freq" } else { "频率" }
+    }
+
+    pub fn param_noise_ratio(&self) -> &'static str {
+        if self.is_en() { "Noise" } else { "噪声比" }
+    }
+
+    pub fn scope_label(&self, status: EngineStatus, policy: TriggerPolicy, wf: SignalWaveform) -> String {
+        let prefix = if self.is_en() { "Live" } else { "实时波形" };
+        match status {
+            EngineStatus::Paused => {
+                if self.is_en() { format!("{prefix} · Paused") } else { format!("{prefix} · 已暂停") }
+            }
+            EngineStatus::WaitingForDevice => {
+                if self.is_en() { format!("{prefix} · Waiting") } else { format!("{prefix} · 等待设备") }
+            }
+            EngineStatus::Error => {
+                if self.is_en() { format!("{prefix} · Error") } else { format!("{prefix} · 通道异常") }
+            }
+            EngineStatus::SmartIdleBackoff => {
+                if self.is_en() { format!("{prefix} · Backoff") } else { format!("{prefix} · 系统有声退避") }
+            }
+            EngineStatus::Running => {
+                if policy == TriggerPolicy::StreamOnly {
+                    if self.is_en() { format!("{prefix} · Silent Stream") } else { format!("{prefix} · 纯静音通道") }
+                } else {
+                    format!("{prefix} · {}", self.waveform_label(wf))
+                }
             }
         }
     }
@@ -238,6 +391,9 @@ impl Strings {
             (Language::ZhCn, EngineStatus::Running) => {
                 format!("Bluetooth-Sound-Keep — 保活中 ({dev})")
             }
+            (Language::ZhCn, EngineStatus::SmartIdleBackoff) => {
+                format!("Bluetooth-Sound-Keep — 检测到播放 · 自动退避 ({dev})")
+            }
             (Language::ZhCn, EngineStatus::WaitingForDevice) => {
                 format!("Bluetooth-Sound-Keep — 等待重连 ({dev})")
             }
@@ -245,6 +401,9 @@ impl Strings {
             (Language::ZhCn, EngineStatus::Error) => "Bluetooth-Sound-Keep — 音频异常".to_string(),
             (Language::En, EngineStatus::Running) => {
                 format!("Bluetooth-Sound-Keep — Active ({dev})")
+            }
+            (Language::En, EngineStatus::SmartIdleBackoff) => {
+                format!("Bluetooth-Sound-Keep — Smart Idle Backoff ({dev})")
             }
             (Language::En, EngineStatus::WaitingForDevice) => {
                 format!("Bluetooth-Sound-Keep — Waiting ({dev})")
@@ -255,16 +414,34 @@ impl Strings {
     }
 
     pub fn format_event(&self, event: &EngineEvent) -> String {
-        let text = match (self.lang, event) {
+        match (self.lang, event) {
             (Language::ZhCn, EngineEvent::Initializing) => "正在初始化音频引擎...".to_string(),
             (Language::En, EngineEvent::Initializing) => "Initializing audio engine...".to_string(),
             (Language::ZhCn, EngineEvent::Paused) => "已暂停音频保活".to_string(),
             (Language::En, EngineEvent::Paused) => "Audio keep-alive paused".to_string(),
-            (Language::ZhCn, EngineEvent::ModeChanged(m)) => {
-                format!("已切换模式：{}", self.mode_label(*m))
+            (Language::ZhCn, EngineEvent::TriggerPolicyChanged(p)) => {
+                format!("触发策略：{}", self.trigger_label(*p))
             }
-            (Language::En, EngineEvent::ModeChanged(m)) => {
-                format!("Signal mode: {}", self.mode_label(*m))
+            (Language::En, EngineEvent::TriggerPolicyChanged(p)) => {
+                format!("Trigger policy: {}", self.trigger_label(*p))
+            }
+            (Language::ZhCn, EngineEvent::WaveformChanged(w)) => {
+                format!("信号波形：{}", self.waveform_label(*w))
+            }
+            (Language::En, EngineEvent::WaveformChanged(w)) => {
+                format!("Waveform: {}", self.waveform_label(*w))
+            }
+            (Language::ZhCn, EngineEvent::SmartIdleBackoff) => {
+                "检测到系统音频播放，保活已自动退避".to_string()
+            }
+            (Language::En, EngineEvent::SmartIdleBackoff) => {
+                "System audio detected, keep-alive backed off".to_string()
+            }
+            (Language::ZhCn, EngineEvent::SmartIdleResumed) => {
+                "系统持续静音，已恢复保活输出".to_string()
+            }
+            (Language::En, EngineEvent::SmartIdleResumed) => {
+                "Silence threshold reached, keep-alive resumed".to_string()
             }
             (Language::ZhCn, EngineEvent::DevicesRefreshed) => "已刷新音频输出设备列表".to_string(),
             (Language::En, EngineEvent::DevicesRefreshed) => "Output device list refreshed".to_string(),
@@ -294,7 +471,6 @@ impl Strings {
             (Language::En, EngineEvent::DeviceBusy) => {
                 "Device busy or disconnected, reconnecting...".to_string()
             }
-        };
-        text
+        }
     }
 }
