@@ -1,0 +1,37 @@
+[package]
+name = "bluetooth-sound-keep"
+version = "0.0.1"
+edition = "2021"
+description = "Modern Windows Bluetooth speaker keep-alive desktop app built with Rust and GPUI."
+
+[[bin]]
+name = "Bluetooth-Sound-Keep"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+cpal = "0.18.2"
+tray-icon = "0.28.0"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "6"
+chrono = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

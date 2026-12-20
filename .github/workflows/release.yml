@@ -1,0 +1,142 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Leave empty to use Cargo.toml version."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-windows:
+    name: Build & Release (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $inputTag = "${{ inputs.tag }}".Trim()
+            if ($inputTag) {
+              $tag = $inputTag
+            } else {
+              $cargoToml = Get-Content Cargo.toml -Raw
+              if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+                $tag = "v$($Matches[1])"
+              } else {
+                throw "Failed to parse version from Cargo.toml"
+              }
+            }
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+
+          $version = $tag.TrimStart("v")
+          $isPrerelease = if ($version -match "-") { "true" } else { "false" }
+
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+          echo "prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved tag=$tag version=$version prerelease=$isPrerelease"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $stage = "dist/portable-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/Bluetooth-Sound-Keep.exe" "$stage/"
+          Copy-Item "README.md" "$stage/"
+          $zipPath = "dist/Bluetooth-Sound-Keep-$tag-windows-x86_64-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+          Remove-Item -Recurse -Force $stage
+
+      - name: Build Windows Setup installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+
+          $baseName = "Bluetooth-Sound-Keep-$tag-windows-x86_64-setup"
+          & $iscc "/DMyAppVersion=$version" "/DMyOutputBaseFilename=$baseName" "installer\setup.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path dist -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          $lines | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding utf8NoBOM
+          Get-Content "dist/SHA256SUMS.txt"
+
+      - name: Create or update GitHub Release with gh CLI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $prerelease = "${{ steps.meta.outputs.prerelease }}" -eq "true"
+          $assets = @(
+            "dist/Bluetooth-Sound-Keep-$tag-windows-x86_64-setup.exe",
+            "dist/Bluetooth-Sound-Keep-$tag-windows-x86_64-portable.zip",
+            "dist/SHA256SUMS.txt"
+          )
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists, uploading assets with --clobber..."
+            gh release upload $tag @assets --clobber
+          } else {
+            $args = @("release", "create", $tag) + $assets + @(
+              "--title", "Bluetooth-Sound-Keep $tag",
+              "--generate-notes"
+            )
+            if ($prerelease) {
+              $args += "--prerelease"
+            }
+            gh @args
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release command failed with exit code $LASTEXITCODE"
+          }
