@@ -11,7 +11,6 @@ use crate::ui::AppView;
 use gpui::{px, size, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 
 fn main() {
-    #[cfg(windows)]
     let _single_instance = match platform::SingleInstanceGuard::acquire() {
         Some(guard) => guard,
         None => return,
@@ -23,12 +22,17 @@ fn main() {
 
     gpui_platform::application().run(move |cx| {
         let bounds = Bounds::centered(None, size(px(640.0), px(390.0)), cx);
+        #[cfg(target_os = "macos")]
+        let traffic_light_position = Some(gpui::point(px(14.0), px(14.0)));
+        #[cfg(not(target_os = "macos"))]
+        let traffic_light_position = None;
+
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some("Bluetooth-Sound-Keep".into()),
                 appears_transparent: true,
-                traffic_light_position: None,
+                traffic_light_position,
             }),
             is_resizable: false,
             is_minimizable: true,
@@ -36,8 +40,8 @@ fn main() {
         };
 
         let cfg = config.clone();
-        cx.open_window(options, move |_, cx| {
-            cx.new(|cx| AppView::new(cfg, start_minimized, cx))
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| AppView::new(cfg, start_minimized, window, cx))
         })
         .detach();
     });

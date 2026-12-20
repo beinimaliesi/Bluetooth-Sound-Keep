@@ -85,7 +85,14 @@ impl Strings {
     }
 
     pub fn autostart_desc(&self) -> &'static str {
-        if self.is_en() { "Start minimized in system tray" } else { "登录后自动驻留托盘" }
+        #[cfg(target_os = "macos")]
+        {
+            if self.is_en() { "Start minimized in menu bar" } else { "登录后自动驻留菜单栏" }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.is_en() { "Start minimized in system tray" } else { "登录后自动驻留托盘" }
+        }
     }
 
     pub fn autostart_notice(&self, enabled: bool) -> &'static str {
@@ -98,11 +105,25 @@ impl Strings {
     }
 
     pub fn close_to_tray_title(&self) -> &'static str {
-        if self.is_en() { "Close to Tray" } else { "关闭最小化托盘" }
+        #[cfg(target_os = "macos")]
+        {
+            if self.is_en() { "Hide to Menu Bar" } else { "关闭隐藏到菜单栏" }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.is_en() { "Close to Tray" } else { "关闭最小化托盘" }
+        }
     }
 
     pub fn close_to_tray_desc(&self) -> &'static str {
-        if self.is_en() { "Keep active in tray; quit from menu" } else { "点 × 后台保活，托盘退出" }
+        #[cfg(target_os = "macos")]
+        {
+            if self.is_en() { "Keep active in menu bar; quit from menu" } else { "关闭窗口保持保活，菜单栏退出" }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.is_en() { "Keep active in tray; quit from menu" } else { "点 × 后台保活，托盘退出" }
+        }
     }
 
     pub fn device_section_title(&self) -> &'static str {

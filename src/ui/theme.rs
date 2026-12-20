@@ -4,6 +4,51 @@ use gpui::{rgb, Rgba};
 pub struct Theme;
 
 impl Theme {
+    pub fn ui_font() -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            ".AppleSystemUIFont"
+        }
+        #[cfg(windows)]
+        {
+            "Microsoft YaHei UI"
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            "sans-serif"
+        }
+    }
+
+    pub fn mono_font() -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            "Menlo"
+        }
+        #[cfg(windows)]
+        {
+            "Consolas"
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            "monospace"
+        }
+    }
+
+    pub fn audio_backend_badge() -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            "CoreAudio"
+        }
+        #[cfg(windows)]
+        {
+            "WASAPI"
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            "AUDIO"
+        }
+    }
+
     /// Google Grey 50 canvas
     pub fn bg_canvas() -> Rgba {
         rgb(0xF8F9FA)

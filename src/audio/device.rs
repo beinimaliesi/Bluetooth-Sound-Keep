@@ -35,6 +35,12 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
             || lower.contains("marshall")
             || lower.contains("harman")
             || lower.contains("airpods")
+            || lower.contains("beats")
+            || lower.contains("homepod")
+            || lower.contains("sonos")
+            || lower.contains("anker")
+            || lower.contains("soundcore")
+            || lower.contains("sennheiser")
             || lower.contains("edifier")
             || lower.contains("蓝牙")
             || lower.contains("hands-free");

@@ -30,9 +30,36 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Upload build artifact
+      - name: Upload Windows build artifact
         uses: actions/upload-artifact@v4
         with:
           name: Bluetooth-Sound-Keep-windows-x86_64
           path: target/release/Bluetooth-Sound-Keep.exe
+          retention-days: 7
+
+  build-macos:
+    name: Build (macOS Apple Silicon)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check compilation
+        run: cargo check --all-targets --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Upload macOS build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bluetooth-Sound-Keep-macos-arm64
+          path: target/release/Bluetooth-Sound-Keep
           retention-days: 7

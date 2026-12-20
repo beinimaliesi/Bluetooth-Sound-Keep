@@ -40,6 +40,49 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub struct SingleInstanceGuard {
+    _lock_file: std::fs::File,
+}
+
+#[cfg(target_os = "macos")]
+impl SingleInstanceGuard {
+    pub fn acquire() -> Option<Self> {
+        use std::fs::OpenOptions;
+        use std::os::unix::io::AsRawFd;
+
+        let lock_dir = dirs::cache_dir()
+            .map(|d| d.join("Bluetooth-Sound-Keep"))
+            .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
+        let _ = std::fs::create_dir_all(&lock_dir);
+        let lock_path = lock_dir.join("instance.lock");
+
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+            .ok()?;
+
+        let ret = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if ret != 0 {
+            return None;
+        }
+
+        Some(Self { _lock_file: file })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub struct SingleInstanceGuard;
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl SingleInstanceGuard {
+    pub fn acquire() -> Option<Self> {
+        Some(Self)
+    }
+}
+
 #[cfg(windows)]
 const MAIN_WINDOW_TITLE: &str = "Bluetooth-Sound-Keep";
 

@@ -26,6 +26,8 @@ pub struct AppView {
     tray: Option<TrayController>,
     start_minimized_pending: bool,
     window_icon_applied: bool,
+    #[cfg(not(windows))]
+    window_visible: bool,
     status_notice: Option<(String, Instant)>,
     last_uptime_secs: Option<u64>,
 }
@@ -34,14 +36,39 @@ impl AppView {
     pub fn new(
         mut config: AppConfig,
         start_minimized: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Sync autostart state with actual Windows registry
+        // Sync autostart state with OS startup registration
         config.autostart = autostart::is_autostart_enabled();
 
         let engine = AudioEngineHandle::spawn(&config);
         let snapshot = engine.snapshot();
         let tray = TrayController::new(config.language).ok();
+
+        let weak_self = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            let Some(entity) = weak_self.upgrade() else {
+                return true;
+            };
+            let should_hide = entity.read(cx).config.close_to_tray;
+            if should_hide {
+                #[cfg(windows)]
+                platform::hide_main_window();
+                #[cfg(not(windows))]
+                {
+                    entity.update(cx, |view, _| {
+                        view.window_visible = false;
+                    });
+                    cx.hide();
+                }
+                false
+            } else {
+                entity.read(cx).engine.send(AudioCommand::Shutdown);
+                cx.quit();
+                true
+            }
+        });
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -65,6 +92,8 @@ impl AppView {
             tray,
             start_minimized_pending: start_minimized,
             window_icon_applied: false,
+            #[cfg(not(windows))]
+            window_visible: !start_minimized,
             status_notice: None,
             last_uptime_secs: None,
         }
@@ -92,6 +121,11 @@ impl AppView {
             self.start_minimized_pending = false;
             #[cfg(windows)]
             platform::hide_main_window();
+            #[cfg(not(windows))]
+            {
+                self.window_visible = false;
+                cx.hide();
+            }
         }
 
         if let Some((_, created_at)) = &self.status_notice {
@@ -123,10 +157,25 @@ impl AppView {
                 TrayAction::ToggleWindow => {
                     #[cfg(windows)]
                     platform::toggle_main_window();
+                    #[cfg(not(windows))]
+                    {
+                        if self.window_visible {
+                            self.window_visible = false;
+                            cx.hide();
+                        } else {
+                            self.window_visible = true;
+                            cx.activate(true);
+                        }
+                    }
                 }
                 TrayAction::ShowWindow => {
                     #[cfg(windows)]
                     platform::show_main_window();
+                    #[cfg(not(windows))]
+                    {
+                        self.window_visible = true;
+                        cx.activate(true);
+                    }
                 }
                 TrayAction::TogglePause => {
                     self.toggle_running();
@@ -141,7 +190,7 @@ impl AppView {
         #[cfg(windows)]
         let is_visible = platform::is_main_window_visible();
         #[cfg(not(windows))]
-        let is_visible = true;
+        let is_visible = self.window_visible;
 
         if is_visible {
             let uptime_secs = self.snapshot.started_at.map(|s| s.elapsed().as_secs());
@@ -272,13 +321,89 @@ impl AppView {
     fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let close_to_tray = self.config.close_to_tray;
         let lang_label = self.config.language.switch_label();
+        let is_macos = cfg!(target_os = "macos");
+
+        let mut right_controls = div().flex().items_center().gap(px(6.0)).child(
+            div()
+                .id("btn-lang-toggle")
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(9.0))
+                .h(px(24.0))
+                .rounded_full()
+                .bg(Theme::bg_tonal())
+                .border_1()
+                .border_color(Theme::border())
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(Theme::text_secondary())
+                .hover(|s| {
+                    s.bg(Theme::blue_soft())
+                        .border_color(Theme::blue_border())
+                        .text_color(Theme::blue_text())
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_language(cx);
+                }))
+                .child(lang_label),
+        );
+
+        if !is_macos {
+            right_controls = right_controls
+                .child(
+                    div()
+                        .id("btn-minimize-tray")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(28.0))
+                        .h(px(26.0))
+                        .rounded_full()
+                        .text_size(px(13.0))
+                        .text_color(Theme::text_secondary())
+                        .hover(|s| s.bg(Theme::bg_hover()).text_color(Theme::text_primary()))
+                        .cursor_pointer()
+                        .on_click(|_, _, _| {
+                            #[cfg(windows)]
+                            platform::hide_main_window();
+                        })
+                        .child("—"),
+                )
+                .child(
+                    div()
+                        .id("btn-close")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(28.0))
+                        .h(px(26.0))
+                        .rounded_full()
+                        .text_size(px(14.0))
+                        .text_color(Theme::text_secondary())
+                        .hover(|s| s.bg(Theme::red_soft()).text_color(Theme::red()))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if close_to_tray {
+                                #[cfg(windows)]
+                                platform::hide_main_window();
+                            } else {
+                                this.engine.send(AudioCommand::Shutdown);
+                                cx.quit();
+                            }
+                        }))
+                        .child("×"),
+                );
+        }
 
         div()
             .flex()
             .items_center()
             .justify_between()
             .h(px(40.0))
-            .px(px(14.0))
+            .pl(if is_macos { px(78.0) } else { px(14.0) })
+            .pr(px(14.0))
             .bg(Theme::bg_card())
             .border_b_1()
             .border_color(Theme::border())
@@ -320,88 +445,14 @@ impl AppView {
                             .py(px(1.5))
                             .rounded_full()
                             .bg(Theme::blue_soft())
-                            .font_family("Consolas")
+                            .font_family(Theme::mono_font())
                             .text_size(px(9.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(Theme::blue_text())
-                            .child("WASAPI"),
+                            .child(Theme::audio_backend_badge()),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .id("btn-lang-toggle")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .px(px(9.0))
-                            .h(px(24.0))
-                            .rounded_full()
-                            .bg(Theme::bg_tonal())
-                            .border_1()
-                            .border_color(Theme::border())
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(Theme::text_secondary())
-                            .hover(|s| {
-                                s.bg(Theme::blue_soft())
-                                    .border_color(Theme::blue_border())
-                                    .text_color(Theme::blue_text())
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_language(cx);
-                            }))
-                            .child(lang_label),
-                    )
-                    .child(
-                        div()
-                            .id("btn-minimize-tray")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(28.0))
-                            .h(px(26.0))
-                            .rounded_full()
-                            .text_size(px(13.0))
-                            .text_color(Theme::text_secondary())
-                            .hover(|s| s.bg(Theme::bg_hover()).text_color(Theme::text_primary()))
-                            .cursor_pointer()
-                            .on_click(|_, _, _| {
-                                #[cfg(windows)]
-                                platform::hide_main_window();
-                            })
-                            .child("—"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-close")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(28.0))
-                            .h(px(26.0))
-                            .rounded_full()
-                            .text_size(px(14.0))
-                            .text_color(Theme::text_secondary())
-                            .hover(|s| s.bg(Theme::red_soft()).text_color(Theme::red()))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if close_to_tray {
-                                    #[cfg(windows)]
-                                    platform::hide_main_window();
-                                } else {
-                                    this.engine.send(AudioCommand::Shutdown);
-                                    cx.quit();
-                                }
-                            }))
-                            .child("×"),
-                    ),
-            )
+            .child(right_controls)
     }
 
     /// Left column: unified status & power card + system switches
@@ -470,7 +521,7 @@ impl AppView {
                             .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
                             .child(
                                 div()
-                                    .font_family("Consolas")
+                                    .font_family(Theme::mono_font())
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(badge_text)
@@ -526,7 +577,7 @@ impl AppView {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .font_family("Consolas")
+                            .font_family(Theme::mono_font())
                             .text_size(px(30.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(Theme::text_primary())
@@ -550,7 +601,7 @@ impl AppView {
                     .child(meter)
                     .child(
                         div()
-                            .font_family("Consolas")
+                            .font_family(Theme::mono_font())
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if self.snapshot.status == EngineStatus::Running {
@@ -898,7 +949,7 @@ impl AppView {
                             )
                             .child(
                                 div()
-                                    .font_family("Consolas")
+                                    .font_family(Theme::mono_font())
                                     .text_size(px(10.5))
                                     .text_color(Theme::text_muted())
                                     .child(SharedString::from(dev_count_text)),
@@ -1052,7 +1103,7 @@ impl AppView {
                             .py(px(1.5))
                             .rounded_full()
                             .bg(Theme::blue_soft())
-                            .font_family("Consolas")
+                            .font_family(Theme::mono_font())
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(Theme::blue_text())
@@ -1077,7 +1128,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .font_family("Consolas")
+                            .font_family(Theme::mono_font())
                             .text_size(px(9.5))
                             .text_color(Theme::text_muted())
                             .child("-70 dB")
@@ -1150,7 +1201,7 @@ impl AppView {
             )
             .child(
                 div()
-                    .font_family("Consolas")
+                    .font_family(Theme::mono_font())
                     .text_size(px(10.5))
                     .text_color(Theme::text_muted())
                     .child(concat!("v", env!("CARGO_PKG_VERSION"))),
@@ -1166,7 +1217,7 @@ impl Render for AppView {
             .size_full()
             .bg(Theme::bg_canvas())
             .text_color(Theme::text_primary())
-            .font_family("Microsoft YaHei UI")
+            .font_family(Theme::ui_font())
             .child(self.render_titlebar(cx))
             .child(
                 div()

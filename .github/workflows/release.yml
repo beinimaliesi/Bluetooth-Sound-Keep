@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0). Leave empty to use Cargo.toml version."
+        description: "Release tag (e.g. v1.1.0). Leave empty to use Cargo.toml version."
         required: false
         type: string
 
@@ -18,43 +18,54 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release-windows:
-    name: Build & Release (Windows x64)
+  prepare:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            INPUT_TAG="${{ inputs.tag }}"
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+            else
+              VER=$(grep -m1 '^version\s*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+              TAG="v${VER}"
+            fi
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=$TAG version=$VERSION prerelease=$PRERELEASE"
+
+  build-windows:
+    name: Build Windows x64 Installer & Portable
+    needs: prepare
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Resolve release tag and version
-        id: meta
-        shell: pwsh
-        run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $inputTag = "${{ inputs.tag }}".Trim()
-            if ($inputTag) {
-              $tag = $inputTag
-            } else {
-              $cargoToml = Get-Content Cargo.toml -Raw
-              if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
-                $tag = "v$($Matches[1])"
-              } else {
-                throw "Failed to parse version from Cargo.toml"
-              }
-            }
-          } else {
-            $tag = "${{ github.ref_name }}"
-          }
-
-          $version = $tag.TrimStart("v")
-          $isPrerelease = if ($version -match "-") { "true" } else { "false" }
-
-          echo "tag=$tag" >> $env:GITHUB_OUTPUT
-          echo "version=$version" >> $env:GITHUB_OUTPUT
-          echo "prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved tag=$tag version=$version prerelease=$isPrerelease"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -68,7 +79,7 @@ jobs:
       - name: Package portable ZIP
         shell: pwsh
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $tag = "${{ needs.prepare.outputs.tag }}"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $stage = "dist/portable-stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -81,8 +92,8 @@ jobs:
       - name: Build Windows Setup installer (Inno Setup)
         shell: pwsh
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $version = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ needs.prepare.outputs.tag }}"
+          $version = "${{ needs.prepare.outputs.version }}"
 
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
           if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
@@ -99,44 +110,100 @@ jobs:
             throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
           }
 
-      - name: Generate SHA256 checksums
-        shell: pwsh
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+
+  build-macos:
+    name: Build macOS Universal DMG (Apple Silicon + Intel)
+    needs: prepare
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchains (arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build macOS Apple Silicon (arm64)
+        run: cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: Build macOS Intel (x86_64)
+        run: cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Create Universal binary & DMG installer
+        shell: bash
         run: |
-          $files = Get-ChildItem -Path dist -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name
-          $lines = foreach ($f in $files) {
-            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($f.Name)"
-          }
-          $lines | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding utf8NoBOM
-          Get-Content "dist/SHA256SUMS.txt"
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist
+
+          lipo -create \
+            target/aarch64-apple-darwin/release/Bluetooth-Sound-Keep \
+            target/x86_64-apple-darwin/release/Bluetooth-Sound-Keep \
+            -output dist/Bluetooth-Sound-Keep-universal
+
+          chmod +x scripts/package_macos.sh
+          ./scripts/package_macos.sh \
+            dist/Bluetooth-Sound-Keep-universal \
+            "$VERSION" \
+            "dist/Bluetooth-Sound-Keep-${TAG}-macos-universal.dmg"
+
+          rm -f dist/Bluetooth-Sound-Keep-universal
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*.dmg
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-windows, build-macos]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Create or update GitHub Release with gh CLI
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $prerelease = "${{ steps.meta.outputs.prerelease }}" -eq "true"
-          $assets = @(
-            "dist/Bluetooth-Sound-Keep-$tag-windows-x86_64-setup.exe",
-            "dist/Bluetooth-Sound-Keep-$tag-windows-x86_64-portable.zip",
-            "dist/SHA256SUMS.txt"
-          )
+          TAG="${{ needs.prepare.outputs.tag }}"
+          PRERELEASE="${{ needs.prepare.outputs.prerelease }}"
 
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag already exists, uploading assets with --clobber..."
-            gh release upload $tag @assets --clobber
-          } else {
-            $args = @("release", "create", $tag) + $assets + @(
-              "--title", "Bluetooth-Sound-Keep $tag",
-              "--generate-notes"
-            )
-            if ($prerelease) {
-              $args += "--prerelease"
-            }
-            gh @args
-          }
-          if ($LASTEXITCODE -ne 0) {
-            throw "gh release command failed with exit code $LASTEXITCODE"
-          }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, uploading assets with --clobber..."
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            ARGS=(release create "$TAG" release-assets/* --title "Bluetooth-Sound-Keep $TAG" --generate-notes)
+            if [ "$PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi
