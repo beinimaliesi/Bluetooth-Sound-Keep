@@ -19,13 +19,28 @@ pub enum EngineStatus {
     Error,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineEvent {
+    Initializing,
+    Paused,
+    ModeChanged(SignalMode),
+    DevicesRefreshed,
+    DeviceOffline,
+    ConfigReadFailed(String),
+    UnsupportedFormat,
+    BoundDevice(String),
+    StreamStartFailed,
+    DeviceBusy,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineSnapshot {
     pub status: EngineStatus,
     pub active_device_name: Option<String>,
     pub devices: Vec<AudioDeviceInfo>,
     pub started_at: Option<Instant>,
-    pub last_event: String,
+    pub last_event: EngineEvent,
+    pub last_event_time: Option<String>,
 }
 
 impl Default for EngineSnapshot {
@@ -35,7 +50,8 @@ impl Default for EngineSnapshot {
             active_device_name: None,
             devices: Vec::new(),
             started_at: None,
-            last_event: "正在初始化音频引擎...".to_string(),
+            last_event: EngineEvent::Initializing,
+            last_event_time: None,
         }
     }
 }
@@ -83,8 +99,9 @@ impl AudioEngineHandle {
     }
 }
 
-fn timestamp_msg(msg: &str) -> String {
-    format!("{} {}", Local::now().format("%H:%M:%S"), msg)
+fn set_event(s: &mut EngineSnapshot, event: EngineEvent) {
+    s.last_event = event;
+    s.last_event_time = Some(Local::now().format("%H:%M:%S").to_string());
 }
 
 fn run_worker(
@@ -137,7 +154,7 @@ fn run_worker(
                 if let Ok(mut s) = snapshot.lock() {
                     s.status = EngineStatus::Paused;
                     s.started_at = None;
-                    s.last_event = timestamp_msg("已暂停音频保活");
+                    set_event(&mut s, EngineEvent::Paused);
                 }
             }
             Ok(AudioCommand::SetTargetDevice(dev)) => {
@@ -156,7 +173,7 @@ fn run_worker(
             Ok(AudioCommand::SetMode(mode)) => {
                 params.set_mode(mode);
                 if let Ok(mut s) = snapshot.lock() {
-                    s.last_event = timestamp_msg(&format!("已切换模式：{}", mode.label()));
+                    set_event(&mut s, EngineEvent::ModeChanged(mode));
                 }
             }
             Ok(AudioCommand::SetGainDb(db)) => {
@@ -166,7 +183,7 @@ fn run_worker(
                 let devs = list_output_devices();
                 if let Ok(mut s) = snapshot.lock() {
                     s.devices = devs;
-                    s.last_event = timestamp_msg("已刷新音频输出设备列表");
+                    set_event(&mut s, EngineEvent::DevicesRefreshed);
                 }
             }
             Ok(AudioCommand::Reconnect) => {
@@ -238,7 +255,7 @@ fn try_start_stream(
             s.status = EngineStatus::WaitingForDevice;
             s.active_device_name = target_device.clone();
             s.started_at = None;
-            s.last_event = timestamp_msg("目标设备离线，等待重连...");
+            set_event(&mut s, EngineEvent::DeviceOffline);
         }
         return;
     };
@@ -248,7 +265,7 @@ fn try_start_stream(
         if let Ok(mut s) = snapshot.lock() {
             s.status = EngineStatus::Error;
             s.started_at = None;
-            s.last_event = timestamp_msg(&format!("无法读取设备配置：{dev_name}"));
+            set_event(&mut s, EngineEvent::ConfigReadFailed(dev_name));
         }
         return;
     };
@@ -313,7 +330,7 @@ fn try_start_stream(
         _ => {
             if let Ok(mut s) = snapshot.lock() {
                 s.status = EngineStatus::Error;
-                s.last_event = timestamp_msg("不支持的音频采样格式");
+                set_event(&mut s, EngineEvent::UnsupportedFormat);
             }
             return;
         }
@@ -330,14 +347,14 @@ fn try_start_stream(
                     if s.started_at.is_none() {
                         s.started_at = Some(Instant::now());
                     }
-                    s.last_event = timestamp_msg(&format!("已绑定 {dev_name}"));
+                    set_event(&mut s, EngineEvent::BoundDevice(dev_name));
                 }
             } else {
                 *active_stream = None;
                 if let Ok(mut s) = snapshot.lock() {
                     s.status = EngineStatus::WaitingForDevice;
                     s.started_at = None;
-                    s.last_event = timestamp_msg("启动音频流失败，等待重试...");
+                    set_event(&mut s, EngineEvent::StreamStartFailed);
                 }
             }
         }
@@ -346,7 +363,7 @@ fn try_start_stream(
             if let Ok(mut s) = snapshot.lock() {
                 s.status = EngineStatus::WaitingForDevice;
                 s.started_at = None;
-                s.last_event = timestamp_msg("设备正忙或已断开，等待重连...");
+                set_event(&mut s, EngineEvent::DeviceBusy);
             }
         }
     }

@@ -1,3 +1,4 @@
+use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -12,24 +13,6 @@ pub enum SignalMode {
     IntermittentPulse,
 }
 
-impl SignalMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            SignalMode::SubBassSine => "16Hz 低频",
-            SignalMode::EnhancedNoise => "微弱底噪",
-            SignalMode::IntermittentPulse => "间歇脉冲",
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            SignalMode::SubBassSine => "16Hz 超低频正弦波，低于人耳与音响发声下限",
-            SignalMode::EnhancedNoise => "18Hz 低频 + 极微弱白噪，适配严格静音检测芯片",
-            SignalMode::IntermittentPulse => "每 60 秒发送 1 秒微弱心跳，其余时间静音待机",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// None = follow Windows default output device; Some(name) = lock to specific device
@@ -40,6 +23,8 @@ pub struct AppConfig {
     pub autostart: bool,
     pub start_minimized: bool,
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl Default for AppConfig {
@@ -51,6 +36,7 @@ impl Default for AppConfig {
             autostart: false,
             start_minimized: false,
             close_to_tray: true,
+            language: Language::ZhCn,
         }
     }
 }

@@ -2,6 +2,7 @@
 
 mod audio;
 mod config;
+mod i18n;
 mod platform;
 mod ui;
 
@@ -21,7 +22,7 @@ fn main() {
         config.start_minimized || std::env::args().any(|arg| arg == "--minimized");
 
     gpui_platform::application().run(move |cx| {
-        let bounds = Bounds::centered(None, size(px(430.0), px(680.0)), cx);
+        let bounds = Bounds::centered(None, size(px(640.0), px(390.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

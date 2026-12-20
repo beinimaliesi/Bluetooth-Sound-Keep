@@ -1,85 +1,134 @@
-use gpui::{rgb, rgba, Rgba};
+use gpui::{rgb, Rgba};
 
+/// Google Material 3 Light color tokens
 pub struct Theme;
 
 impl Theme {
+    /// Google Grey 50 canvas
     pub fn bg_canvas() -> Rgba {
-        rgb(0x0D1014)
+        rgb(0xF8F9FA)
     }
 
+    /// Pure white card surface
     pub fn bg_card() -> Rgba {
-        rgb(0x151A22)
+        rgb(0xFFFFFF)
     }
 
-    pub fn bg_elevated() -> Rgba {
-        rgb(0x1D2430)
+    /// Google Grey 100 tonal surface (segmented tracks, subtle containers)
+    pub fn bg_tonal() -> Rgba {
+        rgb(0xF1F3F4)
     }
 
+    /// Hover surface (Google Grey 200)
     pub fn bg_hover() -> Rgba {
-        rgb(0x232B39)
+        rgb(0xE8EAED)
     }
 
     pub fn border() -> Rgba {
-        rgb(0x262F3D)
+        rgb(0xE0E3E7)
     }
 
     pub fn border_strong() -> Rgba {
-        rgb(0x334155)
+        rgb(0xBDC1C6)
     }
 
+    /// Google Grey 900
     pub fn text_primary() -> Rgba {
-        rgb(0xF8FAFC)
+        rgb(0x202124)
     }
 
+    /// Google Grey 700
     pub fn text_secondary() -> Rgba {
-        rgb(0x94A3B8)
+        rgb(0x5F6368)
     }
 
+    /// Google Grey 600
     pub fn text_muted() -> Rgba {
-        rgb(0x64748B)
+        rgb(0x80868B)
     }
 
-    pub fn emerald() -> Rgba {
-        rgb(0x10B981)
+    pub fn on_solid() -> Rgba {
+        rgb(0xFFFFFF)
     }
 
-    pub fn emerald_soft() -> Rgba {
-        rgba(0x10B98122)
+    // Google Blue (primary brand & interactive accent)
+    pub fn blue() -> Rgba {
+        rgb(0x1A73E8)
     }
 
-    pub fn emerald_border() -> Rgba {
-        rgba(0x10B98155)
+    pub fn blue_hover() -> Rgba {
+        rgb(0x1765CC)
     }
 
-    pub fn amber() -> Rgba {
-        rgb(0xF59E0B)
+    pub fn blue_soft() -> Rgba {
+        rgb(0xE8F0FE)
     }
 
-    pub fn amber_soft() -> Rgba {
-        rgba(0xF59E0B22)
+    pub fn blue_border() -> Rgba {
+        rgb(0xAECBFA)
     }
 
+    pub fn blue_text() -> Rgba {
+        rgb(0x1967D2)
+    }
+
+    // Google Green (active / keep-alive running)
+    pub fn green() -> Rgba {
+        rgb(0x1E8E3E)
+    }
+
+    pub fn green_bright() -> Rgba {
+        rgb(0x34A853)
+    }
+
+    pub fn green_soft() -> Rgba {
+        rgb(0xE6F4EA)
+    }
+
+    pub fn green_border() -> Rgba {
+        rgb(0xA8DAB5)
+    }
+
+    pub fn green_text() -> Rgba {
+        rgb(0x137333)
+    }
+
+    // Google Yellow / Amber (waiting / reconnecting)
+    pub fn yellow() -> Rgba {
+        rgb(0xF9AB00)
+    }
+
+    pub fn yellow_soft() -> Rgba {
+        rgb(0xFEF7E0)
+    }
+
+    pub fn yellow_border() -> Rgba {
+        rgb(0xFDE293)
+    }
+
+    pub fn yellow_text() -> Rgba {
+        rgb(0xB06000)
+    }
+
+    // Google Red (error / close hover)
     pub fn red() -> Rgba {
-        rgb(0xEF4444)
+        rgb(0xD93025)
     }
 
     pub fn red_soft() -> Rgba {
-        rgba(0xEF444422)
+        rgb(0xFCE8E6)
     }
 
-    pub fn zinc() -> Rgba {
-        rgb(0x71717A)
+    pub fn red_border() -> Rgba {
+        rgb(0xF6AEA9)
     }
 
-    pub fn zinc_soft() -> Rgba {
-        rgba(0x71717A26)
+    // Neutral (paused)
+    pub fn neutral() -> Rgba {
+        rgb(0x5F6368)
     }
 
-    pub fn accent() -> Rgba {
-        rgb(0x38BDF8)
-    }
-
-    pub fn accent_soft() -> Rgba {
-        rgba(0x38BDF81F)
+    pub fn neutral_soft() -> Rgba {
+        rgb(0xF1F3F4)
     }
 }

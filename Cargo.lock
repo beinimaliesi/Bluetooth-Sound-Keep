@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "bluetooth-sound-keep"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "cpal",

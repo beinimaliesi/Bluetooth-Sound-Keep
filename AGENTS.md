@@ -2,9 +2,13 @@
 
 ## Project Overview
 
-`Bluetooth-Sound-Keep` is a lightweight Windows desktop application built with **Rust + GPUI** and **CPAL (WASAPI)** that prevents Bluetooth speakers (such as the JBL Authentics 200) from automatically sleeping or disconnecting when idle.
+`Bluetooth-Sound-Keep` is a lightweight **Windows-only** desktop application built with **Rust + GPUI** and **CPAL (WASAPI)** that prevents Bluetooth speakers (such as the JBL Authentics 200) from automatically sleeping or disconnecting when idle.
 
 It sends an inaudible, non-zero PCM audio heartbeat to either the system default output device or a specifically locked audio output device (e.g., `扬声器 (JBL Authentics 200)`), allowing users to switch headphones or other outputs without losing keep-alive on their Bluetooth speaker.
+
+## Supported Platform
+
+- **Windows only** (Windows 10 / 11). macOS and Linux are currently not supported; platform-specific integrations (single-instance mutex, window show/hide, registry autostart) rely directly on Win32 APIs.
 
 ## Tech Stack
 

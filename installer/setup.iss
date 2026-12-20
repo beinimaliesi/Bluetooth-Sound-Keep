@@ -3,7 +3,7 @@
 ; CI build:     iscc /DMyAppVersion=0.1.0 /DMyOutputBaseFilename=Bluetooth-Sound-Keep-v0.1.0-windows-x86_64-setup installer\setup.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.0.1"
+  #define MyAppVersion "1.0.0"
 #endif
 
 #ifndef MyOutputBaseFilename

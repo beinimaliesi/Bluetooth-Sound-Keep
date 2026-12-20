@@ -1,4 +1,5 @@
 use crate::audio::EngineStatus;
+use crate::i18n::{Language, Strings};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -11,22 +12,21 @@ pub enum TrayAction {
 
 pub struct TrayController {
     tray_icon: TrayIcon,
-    show_item_id: String,
+    show_item: MenuItem,
     toggle_item: MenuItem,
-    exit_item_id: String,
+    exit_item: MenuItem,
     last_status: Option<EngineStatus>,
     last_device_name: Option<String>,
+    last_lang: Language,
 }
 
 impl TrayController {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(lang: Language) -> Result<Self, String> {
+        let s = Strings::new(lang);
         let menu = Menu::new();
-        let show_item = MenuItem::new("打开主面板", true, None);
-        let toggle_item = MenuItem::new("暂停保活", true, None);
-        let exit_item = MenuItem::new("退出", true, None);
-
-        let show_item_id = show_item.id().0.clone();
-        let exit_item_id = exit_item.id().0.clone();
+        let show_item = MenuItem::new(s.tray_show(), true, None);
+        let toggle_item = MenuItem::new(s.tray_pause(), true, None);
+        let exit_item = MenuItem::new(s.tray_exit(), true, None);
 
         menu.append(&show_item).map_err(|e| e.to_string())?;
         menu.append(&toggle_item).map_err(|e| e.to_string())?;
@@ -37,49 +37,62 @@ impl TrayController {
         let icon = build_tray_icon(EngineStatus::Running)?;
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("Bluetooth-Sound-Keep — 运行中")
+            .with_tooltip(s.tray_tooltip(EngineStatus::Running, None))
             .with_icon(icon)
             .build()
             .map_err(|e| format!("创建托盘图标失败: {e}"))?;
 
         Ok(Self {
             tray_icon,
-            show_item_id,
+            show_item,
             toggle_item,
-            exit_item_id,
+            exit_item,
             last_status: Some(EngineStatus::Running),
             last_device_name: None,
+            last_lang: lang,
         })
     }
 
-    pub fn update_status(&mut self, status: EngineStatus, device_name: Option<&str>) {
+    pub fn update_status(
+        &mut self,
+        status: EngineStatus,
+        device_name: Option<&str>,
+        lang: Language,
+    ) {
         let status_changed = self.last_status != Some(status);
         let device_changed = self.last_device_name.as_deref() != device_name;
-        if !status_changed && !device_changed {
+        let lang_changed = self.last_lang != lang;
+        if !status_changed && !device_changed && !lang_changed {
             return;
         }
         self.last_status = Some(status);
         self.last_device_name = device_name.map(|s| s.to_string());
+        self.last_lang = lang;
+
+        let s = Strings::new(lang);
 
         if status_changed {
             if let Ok(icon) = build_tray_icon(status) {
                 let _ = self.tray_icon.set_icon(Some(icon));
             }
+        }
+
+        if status_changed || lang_changed {
             let toggle_text = match status {
-                EngineStatus::Paused => "恢复保活",
-                _ => "暂停保活",
+                EngineStatus::Paused => s.tray_resume(),
+                _ => s.tray_pause(),
             };
             self.toggle_item.set_text(toggle_text);
         }
 
-        let dev = device_name.unwrap_or("默认输出");
-        let tooltip = match status {
-            EngineStatus::Running => format!("Bluetooth-Sound-Keep — 保活中 ({dev})"),
-            EngineStatus::WaitingForDevice => format!("Bluetooth-Sound-Keep — 等待重连 ({dev})"),
-            EngineStatus::Paused => "Bluetooth-Sound-Keep — 已暂停".to_string(),
-            EngineStatus::Error => "Bluetooth-Sound-Keep — 音频异常".to_string(),
-        };
-        let _ = self.tray_icon.set_tooltip(Some(tooltip));
+        if lang_changed {
+            self.show_item.set_text(s.tray_show());
+            self.exit_item.set_text(s.tray_exit());
+        }
+
+        let _ = self
+            .tray_icon
+            .set_tooltip(Some(s.tray_tooltip(status, device_name)));
     }
 
     pub fn poll_actions(&self) -> Vec<TrayAction> {
@@ -97,11 +110,11 @@ impl TrayController {
         }
 
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if ev.id.0 == self.show_item_id {
+            if ev.id == *self.show_item.id() {
                 actions.push(TrayAction::ShowWindow);
             } else if ev.id == *self.toggle_item.id() {
                 actions.push(TrayAction::TogglePause);
-            } else if ev.id.0 == self.exit_item_id {
+            } else if ev.id == *self.exit_item.id() {
                 actions.push(TrayAction::Exit);
             }
         }
